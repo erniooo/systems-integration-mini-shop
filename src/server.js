@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { createApp } from "./app.js";
 import { createErpClient } from "./erp-client.js";
+import { createOrderQueue } from "./order-queue.js";
 
 const dataDir = fileURLToPath(new URL("../data/", import.meta.url));
 mkdirSync(dataDir, { recursive: true });
@@ -12,10 +13,15 @@ if (!existsSync(secretPath))
   writeFileSync(secretPath, randomBytes(48).toString("hex"), { mode: 0o600 });
 const adminPassword =
   process.env.ADMIN_PASSWORD || randomBytes(12).toString("base64url");
-const erp = process.env.SHOP_MODE === "lab2" ? null : createErpClient({
+const mode = process.env.SHOP_MODE || "lab6";
+const orderQueue = mode === "lab6" ? createOrderQueue({
+  url: process.env.AMQP_URL || "amqp://admin:admin@127.0.0.1:5672",
+}) : null;
+const erp = mode === "lab2" ? null : createErpClient({
   url: process.env.ERP_URL || "http://127.0.0.1:4004",
   username: process.env.ERP_USER || "service-user",
   password: process.env.ERP_PASSWORD || "service-user",
+  submitOrder: orderQueue?.submitOrder,
 });
 const { app, db } = await createApp({
   dbPath: process.env.DB_PATH || resolve(dataDir, "shop.sqlite"),
@@ -30,8 +36,9 @@ const server = app.listen(port, "127.0.0.1", () => {
 });
 for (const signal of ["SIGINT", "SIGTERM"])
   process.on(signal, () =>
-    server.close(() => {
+    server.close(async () => {
       db.close();
+      await orderQueue?.close();
       process.exit(0);
     }),
   );

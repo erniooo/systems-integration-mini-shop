@@ -1,0 +1,46 @@
+- route:
+    id: route05ea
+    nodePrefixId: route8b6
+    from:
+      id: from2993
+      uri: kamelet:spring-rabbitmq-source
+      parameters:
+        host: rabbitmq
+        port: 5672
+        exchangeName: default
+        queues: erp-orders-request
+        username: "{{env:MQ_USER}}"
+        password: "{{env:MQ_PASSWORD}}"
+      steps:
+        - setHeader:
+            id: setHeader34ee
+            name: Content-Type
+            expression:
+              constant:
+                id: constant8ede
+                expression: application/json
+        - to:
+            id: to0465
+            uri: http
+            parameters:
+              httpMethod: POST
+              throwExceptionOnFailure: false
+              httpUri: http://host.docker.internal:4004/odata/v4/simple-erp/Orders
+              authMethod: Basic
+              authUsername: "{{env:ERP_USER}}"
+              authPassword: "{{env:ERP_PASSWORD}}"
+        - setHeader:
+            name: ShopOrderStatus
+            expression:
+              simple:
+                expression: ${header.CamelHttpResponseCode}
+        - to:
+            id: to5fbf
+            uri: kamelet:spring-rabbitmq-sink
+            parameters:
+              host: rabbitmq
+              port: 5672
+              routingKey: erp-orders-response
+              exchangeName: default
+              username: "{{env:MQ_USER}}"
+              password: "{{env:MQ_PASSWORD}}"

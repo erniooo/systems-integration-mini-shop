@@ -4,7 +4,7 @@ import { fail } from "./security.js";
 const service = "/odata/v4/simple-erp";
 const expandItems = "$expand=items($expand=product($select=name))";
 
-export function createErpClient({ url, username, password, timeout = 1800 }) {
+export function createErpClient({ url, username, password, timeout = 1800, submitOrder }) {
   const base = new URL(url);
   if (!["http:", "https:"].includes(base.protocol) || base.username || base.password)
     throw new Error("ERP_URL muss eine HTTP(S)-Adresse ohne Zugangsdaten sein.");
@@ -82,8 +82,16 @@ export function createErpClient({ url, username, password, timeout = 1800 }) {
       const find = () => read(`${service}/Customers(${customer.ID})`, true);
       return (await find()) ?? create("Customers", customer, find);
     },
-    createOrder(order) {
-      return create("Orders", order, () => findOrder(order.ID));
+    async createOrder(order) {
+      if (!submitOrder) return create("Orders", order, () => findOrder(order.ID));
+      try {
+        return await submitOrder(order);
+      } catch (error) {
+        if (![502, 503].includes(error.status)) throw error;
+        const existing = await findOrder(order.ID).catch(() => null);
+        if (existing) return existing;
+        throw error;
+      }
     },
     async listOrders(ids) {
       const orders = [];

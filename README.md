@@ -1,4 +1,4 @@
-# Mini-Shop – Systems Integration, Labs 1 bis 3
+# Mini-Shop – Systems Integration, Labs 1 bis 6
 
 Ein lokaler Webshop mit JavaScript, Node.js, Express, SQLite und einer einfachen
 HTML/CSS-Oberfläche. Die Anwendung enthält Beispielprodukte und benötigt keinen
@@ -16,9 +16,11 @@ npm start
 ```
 
 Dann **http://localhost:3000** öffnen. Der Server läuft ausschließlich auf dem
-lokalen Rechner. Für Live-Bestände und Checkout muss auch das Mini-ERP laufen
-(siehe Lab 3). Mit `SHOP_MODE=lab2 npm start` lässt sich der Dateiimport mit
-lokalem Bestand und lokalen Bestellungen wie in Lab 2 ausprobieren.
+lokalen Rechner. Für Live-Bestände muss das Mini-ERP laufen. Der Checkout nutzt
+standardmäßig RabbitMQ und Karavan wie in Lab 6. Mit `SHOP_MODE=lab3` ist der
+direkte ERP-Checkout verfügbar. `SHOP_MODE=lab2` aktiviert den lokalen Checkout
+mit Dateiimport. In PowerShell setzt du den Modus zum Beispiel mit
+`$env:SHOP_MODE = 'lab3'` vor `npm.cmd start`.
 Mit `Strg+C` beenden. Für die Entwicklung startet `npm run dev`
 den Server bei Änderungen an den Serverdateien neu. Änderungen an HTML, CSS und
 Browser-JavaScript werden nach Neuladen der Seite sichtbar.
@@ -297,18 +299,59 @@ Zum Ausprobieren im Browser:
 5. Den Status der ERP-Bestellung in der Auftragsverwaltung des Mini-ERP ändern.
 6. Als Kunde wieder anmelden: Bestellung und damaliger Kaufpreis bleiben erhalten.
 
-## Erweiterung in den nächsten Labs
+## Lab 6: Bestellungen über RabbitMQ
 
-- **Lab 4–6:** Je nach Kurs SAP Integration Suite oder Karavan/RabbitMQ anbinden.
-  Bei asynchronem Versand `integration_status` z. B. um `submitting`, `confirmed`
-  und `failed` erweitern. Anfragen und Antworten mit einer Korrelations-ID verbinden.
-  Vor Wiederholungsversuchen klären, wie doppelte ERP-Bestellungen vermieden werden.
+Starte Mini-ERP, RabbitMQ und das Karavan-Projekt `erp-integration`. Die
+[Bestellroute](integration/erp-orders-mq.camel.yaml) gehört in dieses Projekt.
+Es benötigt die beiden Spring-RabbitMQ-Kamelets aus Lab 5 und die weitergeleiteten
+Variablen `ERP_USER`, `ERP_PASSWORD`, `MQ_USER` und `MQ_PASSWORD`. Die Route
+konsumiert `erp-orders-request`, ruft `POST /odata/v4/simple-erp/Orders` auf und
+sendet den ERP-Status und die Antwort an `erp-orders-response`.
+
+### Enterprise Integration Patterns
+
+```mermaid
+sequenceDiagram
+    participant Shop
+    participant MQ as RabbitMQ
+    participant Camel as Camel / Karavan
+    participant ERP as Mini-ERP
+    Shop->>MQ: Bestellauftrag mit UUID an erp-orders-request
+    MQ->>Camel: Bestellauftrag zustellen
+    Camel->>ERP: POST /odata/v4/simple-erp/Orders
+    ERP-->>Camel: HTTP-Status und Bestellnummer oder Fehler
+    Camel->>MQ: Antwort mit UUID an erp-orders-response
+    MQ->>Shop: Antwort zustellen und Checkout zuordnen
+```
+
+| Muster | Einsatz im Mini-Shop |
+| --- | --- |
+| **Command Message** | Die Nachricht auf `erp-orders-request` enthält den Auftrag, eine Bestellung mit Kunde, Artikeln und Mengen anzulegen. |
+| **Point-to-Point Channel** | Jede Nachricht geht an einen Empfänger. Camel konsumiert die Aufträge und der Shop konsumiert die Antworten. |
+| **Request–Reply** | Der Shop sendet den Bestellauftrag über die Request-Queue und erhält die ERP-Bestätigung oder Ablehnung über die Response-Queue. |
+| **Correlation Identifier** | Der Shop sendet die Bestell-UUID als `correlationId` und `ShopOrderId`. Mithilfe der UUID ordnet der Shop die Antwort dem wartenden Checkout zu. Die ERP-Bestellnummer ist eine separate Kennung für die Anzeige. |
+| **Channel Adapter** | Die RabbitMQ-Kamelets verbinden die Camel-Route mit den Warteschlangen. Der HTTP-Schritt verbindet sie mit der OData-Schnittstelle des ERP. |
+
+Die Muster sind in den [Kursunterlagen zu Enterprise Integration Patterns](https://codeberg.org/ceedee666/systems-integration/src/branch/main/lectures/enterprise-integration-patterns-details.md) beschrieben.
+
+Bei einer ERP-Ablehnung überträgt Camel den HTTP-Status als `ShopOrderStatus`
+in der Antwort. Der Shop zeigt erst eine Bestätigung, wenn eine ERP-Bestellnummer
+vorliegt. Läuft die Wartezeit ab, fragt der Shop im ERP nach der Bestell-UUID.
+So kann er einen bereits gespeicherten Auftrag bestätigen, dessen Antwort
+ausgeblieben ist. Ein erneuter Versuch im Browser verwendet dieselbe UUID.
+
+Zum Testen als Nutzer anmelden, einen ERP-Artikel bestellen und die angezeigte
+ERP-Bestellnummer mit der Auftragsverwaltung im ERP vergleichen. In RabbitMQ
+steigen die Zähler beider Warteschlangen. Der Shop quittiert empfangene Antworten
+direkt, daher kann die Antwortwarteschlange dabei leer bleiben.
 
 ## Lokale Konfiguration und Daten
 
 - `PORT`: Standard `3000`; alternativ z. B. `PORT=3001 npm start`.
 - `DB_PATH`: Optional ein anderer SQLite-Dateipfad.
 - `SESSION_SECRET`: Optional ein eigenes Geheimnis statt der erzeugten Datei.
+- `AMQP_URL`: RabbitMQ-Verbindungsadresse. Der Standard verwendet das lokale
+  Lab-Konto `admin` auf `127.0.0.1:5672`.
 
 Shop-Konten, Katalog, Sitzungen und lokale Altbestellungen liegen in
 `data/shop.sqlite`. Die Lab-3-Bestellungen liegen im Mini-ERP. Den Warenkorb
